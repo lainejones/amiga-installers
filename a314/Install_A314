@@ -1,0 +1,423 @@
+; -------------------------------------------------------
+; A314 - Installer Script
+; Requires Installer 43.3+ (standard with AmigaOS 2.0+)
+;
+; This is the Installer script only. Get the A314 software itself from upstream:
+;   https://github.com/niklasekstrom/a314  (c) Niklas Ekstrom
+;
+; Extract the A314 archive, then double-click this
+; installer from within the extracted folder, or run:
+;   Installer Install_A314
+; -------------------------------------------------------
+
+(complete 0)
+
+; -------------------------------------------------------
+; Sanity check - verify we are in the right folder
+; -------------------------------------------------------
+
+(if (not (exists "DEVS/a314disk.device"))
+    (abort
+        "Could not find the A314 device files.\n\n"
+        "Please run the Installer from inside the extracted "
+        "A314 archive folder."
+    )
+)
+
+(complete 5)
+
+; -------------------------------------------------------
+; Hardware connection type
+; -------------------------------------------------------
+
+(set hw_choice
+    (askchoice
+        (prompt "Which A314 hardware variant are you installing?")
+        (help   "Select the option that matches your hardware.\n\n"
+                "Clockport (a314-cp): For the A314-cp board. Works with "
+                "any Amiga that has a clockport expansion slot.\n\n"
+                "Front Expansion (a314-fe): For the A314-1000. Uses the "
+                "Amiga 1000 front expansion port.\n\n"
+                "Trapdoor (a314-td): For the A314-500 and A314-600. Uses "
+                "the Amiga 500/600 trapdoor expansion slot.")
+        (choices "Clockport        (Amigas with a clockport)"
+                 "Front Expansion  (Amiga 1000)"
+                 "Trapdoor         (A314-500 / A314-600)")
+        (default 0)
+    )
+)
+
+(set hw_device
+    (select hw_choice
+        "a314-cp.device"
+        "a314-fe.device"
+        "a314-td.device"
+    )
+)
+
+(if (not (exists (cat "DEVS/" hw_device)))
+    (abort
+        "Could not find \"" hw_device "\" in the DEVS folder.\n\n"
+        "Please run the Installer from inside the extracted "
+        "A314 archive folder."
+    )
+)
+
+(complete 10)
+
+; -------------------------------------------------------
+; Clockport config (a314-cp only)
+; -------------------------------------------------------
+
+(if (= hw_choice 0)
+    (
+        (set cp_address
+            (askstring
+                (prompt "Enter the clockport address (hexadecimal).\n\n"
+                        "Default: D80001\n\n"
+                        "Change this only if your clockport is at a "
+                        "non-standard address.")
+                (help   "The ClockportAddress is the hardware address of "
+                        "the clockport expansion slot in hexadecimal.\n\n"
+                        "D80001 is correct for the standard clockport on "
+                        "most Amigas. Only change this if you know your "
+                        "clockport is mapped to a different address.")
+                (default "D80001")
+            )
+        )
+
+        (set cp_interrupt
+            (askchoice
+                (prompt "Select the interrupt to use for the A314-cp.")
+                (help   "The A314-cp can use one of three interrupts.\n\n"
+                        "INT6 is the default and works on most machines.\n\n"
+                        "Vertical blank (INT3) can be used as an "
+                        "alternative if INT6 causes conflicts.\n\n"
+                        "INT2 is available if the other two do not work.")
+                (choices "INT6  (default)"
+                         "Vertical blank  (INT3)"
+                         "INT2")
+                (default 0)
+            )
+        )
+
+        (set cp_interrupt_val
+            (select cp_interrupt "6" "3" "2")
+        )
+    )
+)
+
+(complete 15)
+
+; -------------------------------------------------------
+; Copy C/ commands to C:
+; -------------------------------------------------------
+
+(message "Copying A314 commands to C: ...")
+(run "Copy C/#? C: QUIET")
+
+(complete 28)
+
+; -------------------------------------------------------
+; Pi filesystem handler (optional)
+; -------------------------------------------------------
+
+(if (askbool
+        (prompt "Install the A314 Pi filesystem handler (a314fs)?\n\n"
+                "This mounts the Raspberry Pi's Linux filesystem\n"
+                "directly as an Amiga volume (PI0:), giving you\n"
+                "live access to Pi files from the Amiga Shell\n"
+                "or Workbench.")
+        (help   "a314fs is a filesystem handler that uses a314.device\n"
+                "to access the Raspberry Pi's storage directly.\n\n"
+                "Once installed and the MountList entry is in place,\n"
+                "you can mount the Pi volume with:\n"
+                "  Mount PI0: from DEVS:MountList\n\n"
+                "This gives you read/write access to Pi files,\n"
+                "making it easy to transfer files between the\n"
+                "Amiga and the Pi without a network transfer.")
+        (default 1)
+        (choices "Yes" "No")
+    )
+    (
+        (message "Copying a314fs to L: ...")
+        (run "Copy L/a314fs L: QUIET")
+    )
+)
+
+(complete 38)
+
+; -------------------------------------------------------
+; Disk service (optional)
+; -------------------------------------------------------
+
+(if (askbool
+        (prompt "Install the A314 disk service (a314disk.device)?\n\n"
+                "This lets you mount ADF or HDF disk images stored\n"
+                "on the Raspberry Pi as virtual drives PD0: to PD3:\n"
+                "on the Amiga.\n\n"
+                "MountList entries are required to use the virtual\n"
+                "drives - you will be asked about these shortly.")
+        (help   "a314disk.device is the driver for the A314 disk service.\n\n"
+                "Once installed, virtual drives are mounted with:\n"
+                "  Mount PD0: from DEVS:MountList\n\n"
+                "Disk images (ADF or HDF) are inserted and ejected\n"
+                "from the Raspberry Pi side. ADF images are treated\n"
+                "as standard floppies; HDF images must be a multiple\n"
+                "of 16 kB and at least 1 MB in size.\n\n"
+                "The driver is also romable - it can be added to a\n"
+                "custom kickstart image to allow booting from a\n"
+                "virtual drive.")
+        (default 1)
+        (choices "Yes" "No")
+    )
+    (
+        (message "Copying a314disk.device to DEVS: ...")
+        (run "Copy DEVS/a314disk.device DEVS: QUIET")
+    )
+)
+
+(complete 48)
+
+; -------------------------------------------------------
+; Copy hardware device to DEVS: renamed as a314.device
+; -------------------------------------------------------
+
+(message "Copying " ^ hw_device ^ " to DEVS:a314.device ...")
+(run "Copy DEVS/" ^ hw_device ^ " DEVS:a314.device QUIET")
+
+(complete 55)
+
+; -------------------------------------------------------
+; Write clockport config file (a314-cp only)
+; -------------------------------------------------------
+
+(if (= hw_choice 0)
+    (
+        (run "echo ClockportAddress = " ^ cp_address ^ " >DEVS:a314.config")
+        (run "echo Interrupt = " ^ cp_interrupt_val ^ " >>DEVS:a314.config")
+        (message
+            "Clockport configuration written to DEVS:a314.config\n\n"
+            "  ClockportAddress = " cp_address "\n"
+            "  Interrupt        = " cp_interrupt_val "\n\n"
+            "Edit DEVS:a314.config if you need to change these later.")
+    )
+)
+
+(complete 62)
+
+; -------------------------------------------------------
+; Create DEVS:Networks if needed, copy a314eth.device
+; -------------------------------------------------------
+
+(if (not (exists "DEVS:Networks"))
+    (makedir "DEVS:Networks")
+)
+
+(message "Copying a314eth.device to DEVS:Networks/ ...")
+(run "Copy DEVS/a314eth.device DEVS:Networks/ QUIET")
+
+(complete 70)
+
+; -------------------------------------------------------
+; MountList - offer to append to DEVS:MountList
+; -------------------------------------------------------
+
+(if (askbool
+        (prompt "Append A314 entries to DEVS:MountList?\n\n"
+                "This adds the mount entries needed to access A314 "
+                "virtual disk volumes from Workbench and the Shell.")
+        (help   "The A314 MountList file contains device entries "
+                "that tell AmigaOS how to mount the virtual disk "
+                "volumes provided by the A314 board.\n\n"
+                "Choosing Yes will append these entries to your "
+                "existing DEVS:MountList. If you prefer to do this "
+                "manually, choose No and refer to the MountList "
+                "file in the archive.")
+        (default 1)
+        (choices "Yes" "No")
+    )
+    (
+        (if (not (exists "DEVS/MountList"))
+            (abort
+                "Could not find MountList in the DEVS folder.\n\n"
+                "Please run the Installer from inside the extracted "
+                "A314 archive folder."
+            )
+        )
+        (run "echo \"\" >>DEVS:MountList")
+        (run "type DEVS/MountList >>DEVS:MountList")
+        (message
+            "A314 entries have been appended to DEVS:MountList.\n\n"
+            "Use the Mount command or reboot to make the\n"
+            "volumes available.")
+    )
+)
+
+(complete 80)
+
+; -------------------------------------------------------
+; TCP/IP stack selection
+; -------------------------------------------------------
+
+(message
+    "A314 Ethernet - Important\n\n"
+    "The network settings used by this installer\n"
+    "(Amiga IP 192.168.2.2, gateway 192.168.2.1)\n"
+    "will only work if the Raspberry Pi has been\n"
+    "configured to match.\n\n"
+    "If you ran install-pi.sh on the Pi, this is\n"
+    "already done and you can proceed.\n\n"
+    "If you set up the Pi manually, click Proceed\n"
+    "to see what is required.")
+
+(message
+    "A314 Ethernet - Manual Pi setup required\n\n"
+    "The Pi must be configured with:\n"
+    "  - tap0 interface at 192.168.2.1\n"
+    "  - IP forwarding enabled\n"
+    "  - iptables NAT rules for tap0\n"
+    "  - ethernet.py running via a314d\n\n"
+    "See the A314 documentation for details\n"
+    "before continuing.")
+
+(set tcpip_choice
+    (askchoice
+        (prompt "Which TCP/IP stack are you using?")
+        (help   "Select your TCP/IP stack to configure A314 Ethernet.\n\n"
+                "Roadshow: The installer will write all required config "
+                "files automatically.\n\n"
+                "Miami: The installer will show you the settings to "
+                "enter manually in the Miami GUI.\n\n"
+                "Skip: No TCP/IP configuration will be done.")
+        (choices "Roadshow"
+                 "Miami"
+                 "Skip / configure manually later")
+        (default 0)
+    )
+)
+
+; -------------------------------------------------------
+; Roadshow configuration
+; -------------------------------------------------------
+
+(if (= tcpip_choice 0)
+    (
+        (message
+            "WARNING: Existing Roadshow config files will be\n"
+            "overwritten. Backups will be saved as .bak files:\n\n"
+            "  DEVS:NetInterfaces/A314Eth.bak\n"
+            "  DEVS:Internet/routes.bak\n"
+            "  DEVS:Internet/name_resolution.bak\n\n"
+            "Click Proceed to continue or Abort to cancel.")
+
+        ; DNS nameserver
+        (set nameserver
+            (askstring
+                (prompt "Enter your DNS nameserver IP address.\n\n"
+                        "This is usually your router's IP address.")
+                (help   "Enter the IP address of a DNS nameserver "
+                        "on your network.\n\n"
+                        "Your router's IP is the most common choice, "
+                        "e.g. 192.168.0.1 or 192.168.1.1\n\n"
+                        "You can also use a public DNS server:\n"
+                        "  Google    : 8.8.8.8\n"
+                        "  Cloudflare: 1.1.1.1\n\n"
+                        "You can change this later by editing\n"
+                        "DEVS:Internet/name_resolution")
+                (default "192.168.0.1")
+            )
+        )
+
+        ; Create dirs if needed
+        (if (not (exists "DEVS:NetInterfaces"))
+            (makedir "DEVS:NetInterfaces")
+        )
+
+        (if (not (exists "DEVS:Internet"))
+            (makedir "DEVS:Internet")
+        )
+
+        ; Backup and write NetInterfaces config
+        (if (exists "DEVS:NetInterfaces/A314Eth")
+            (run "copy >NIL: DEVS:NetInterfaces/A314Eth DEVS:NetInterfaces/A314Eth.bak CLONE")
+        )
+
+        (run "echo device=a314eth.device >DEVS:NetInterfaces/A314Eth")
+        (run "echo unit=0 >>DEVS:NetInterfaces/A314Eth")
+        (run "echo address=192.168.2.2 >>DEVS:NetInterfaces/A314Eth")
+        (run "echo netmask=255.255.255.0 >>DEVS:NetInterfaces/A314Eth")
+
+        ; Backup and write routes
+        (if (exists "DEVS:Internet/routes")
+            (run "copy >NIL: DEVS:Internet/routes DEVS:Internet/routes.bak CLONE")
+        )
+
+        (run "echo default 192.168.2.1 >DEVS:Internet/routes")
+
+        ; Backup and write name_resolution
+        (if (exists "DEVS:Internet/name_resolution")
+            (run "copy >NIL: DEVS:Internet/name_resolution DEVS:Internet/name_resolution.bak CLONE")
+        )
+
+        (run "echo nameserver " ^ nameserver ^ " >DEVS:Internet/name_resolution")
+        (run "echo \"#nameserver 8.8.8.8\" >>DEVS:Internet/name_resolution")
+        (run "echo \"#nameserver 1.1.1.1\" >>DEVS:Internet/name_resolution")
+        (run "echo \"#prefer static\" >>DEVS:Internet/name_resolution")
+        (run "echo prefer dynamic >>DEVS:Internet/name_resolution")
+    )
+)
+
+; -------------------------------------------------------
+; Miami configuration instructions
+; -------------------------------------------------------
+
+(if (= tcpip_choice 1)
+    (
+        (message
+            "Miami - Hardware device setup\n\n"
+            "1. Open Miami and go to Hardware\n"
+            "2. Click New and select Ethernet\n"
+            "3. Name it: a314eth\n"
+            "4. Set Type to: SANA-II driver\n"
+            "5. Set Driver to: DEVS:Networks/a314eth.device\n"
+            "6. Click OK")
+        (message
+            "Miami - Network interface setup\n\n"
+            "1. Go to Interfaces and click New\n"
+            "2. Select Ethernet and Internet, click OK\n"
+            "3. Select the a314eth device, click OK\n"
+            "4. Set IP to Static:  192.168.2.2\n"
+            "5. Set Netmask to Static:  255.255.255.0\n"
+            "6. Set Gateway to Static:  192.168.2.1\n"
+            "7. Click OK")
+        (message
+            "Miami - DNS nameserver setup\n\n"
+            "1. Go to Database\n"
+            "2. Select DNS servers from the spinner\n"
+            "3. Click Add and type in your DNS server\n"
+            "   e.g. 8.8.8.8 (Google) or 1.1.1.1 (Cloudflare)\n"
+            "   or your router's IP for local DNS\n"
+            "4. Press Enter to confirm\n\n"
+            "Remember to save your settings!")
+    )
+)
+
+(complete 100)
+
+; -------------------------------------------------------
+; Done
+; -------------------------------------------------------
+
+(message
+    "A314 installation complete!\n\n"
+    "Installed:\n"
+    "  C:               (A314 commands)\n"
+    "  L:a314fs\n"
+    "  DEVS:a314disk.device\n"
+    "  DEVS:a314.device  (from " hw_device ")\n"
+    "  DEVS:Networks/a314eth.device\n\n"
+    "Please reboot for all changes to take effect.\n\n"
+    "If you set up Roadshow, start it after rebooting\n"
+    "and you should be online."
+)
