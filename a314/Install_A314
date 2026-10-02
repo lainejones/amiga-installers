@@ -467,8 +467,7 @@
     "Installed / changed:\n"
     done_list
     "\n"
-    "Please reboot for all changes to take effect.\n\n"
-    "If you set up Roadshow, start it after rebooting\n"
-    "and you should be online."
+    "Reboot for the changes to take effect\n"
+    "(then start Roadshow, if you set it up)."
     (all)
 )
