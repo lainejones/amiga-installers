@@ -1,2 +1,5 @@
 # Amiga Installer scripts must use LF (CRLF can break AmigaDOS/Installer parsing).
 * text=auto eol=lf
+
+# Workbench icons are binary.
+*.info binary
