@@ -1,19 +1,47 @@
 ; -------------------------------------------------------
 ; DaynaPORT SCSI WiFi Driver - Installer Script
-; Requires Installer 43.3^ (standard with AmigaOS 2.0^)
+; Requires the Commodore Installer 43.3+ (ships with AmigaOS 3.1;
+; on 2.04/3.0 copy it to C: first) and Kickstart 2.04+ (V37).
 ;
 ; This is the Installer script only. Get the DaynaPORT driver itself from
 ; upstream: https://github.com/RobSmithDev/daynaport-amiga  (c) Rob Smith.
 ; Run from inside the extracted driver folder:  Installer Install
+;
+; What it does:
+;   - copies scsidayna.device (or scsidayna020.device) to
+;     DEVS:Networks/scsidayna.device (replacing an older copy)
+;   - writes ENVARC:scsidayna.prefs (+ ENV: copy) from your answers
+;   - writes the Roadshow interface file DEVS:NetInterfaces/scsidayna
+;   - static IP only: writes DEVS:Internet/Routes + name_resolution
+; Existing config files are KEPT unless you choose to replace them;
+; a replaced file is first saved as <name>.bak (once - an existing
+; .bak, i.e. your original file, is never overwritten).
 ; -------------------------------------------------------
 (complete 0)
 
 ; -------------------------------------------------------
+; OS check - the driver opens utility.library V37
+; -------------------------------------------------------
+(if (< (/ (getversion) 65536) 37)
+    (abort "The DaynaPORT driver needs Kickstart 2.04 (V37) or newer.")
+)
+
+; status lines collected for the final summary
+(set done_list "")
+
+; -------------------------------------------------------
 ; CPU / device file selection
 ; -------------------------------------------------------
+(set cpu_name (database "cpu"))
+(set cpu_default 1)
+(if (patmatch "(68000|68010)" cpu_name)
+    (set cpu_default 0)
+)
+
 (set cpu_choice
     (askchoice
-        (prompt "Which processor does your Amiga have?")
+        (prompt "Which processor does your Amiga have?\n"
+                "(Detected: " cpu_name ")")
         (help "Select the option that matches your machine.\n\n"
                 "68000/68010: A500, A600, A2000, and any stock machine.\n\n"
                 "68020 or faster: A1200, A4000, or any machine with an "
@@ -22,15 +50,22 @@
                 "throughput.")
         (choices "68000 / 68010  (A500, A600, A2000, stock machines)"
                  "68020 or faster  (A1200, A4000, accelerated machines)")
-        (default 0)
+        (default cpu_default)
     )
 )
 
 (set device_file
-    (if (= cpu_choice 0)
-        "scsidayna.device"
-        (if (= cpu_choice 1)
-            "scsidayna020.device"
+    (select cpu_choice "scsidayna.device" "scsidayna020.device")
+)
+
+; archives without a 68020 build: fall back to the 68000 driver
+(if (and (= cpu_choice 1) (not (exists "scsidayna020.device")))
+    (if (exists "scsidayna.device")
+        (
+            (message "scsidayna020.device is not in this archive - "
+                     "installing the 68000 driver (scsidayna.device), "
+                     "which runs on every CPU." (all))
+            (set device_file "scsidayna.device")
         )
     )
 )
@@ -45,6 +80,33 @@
 
 (complete 10)
 
+; -------------------------------------------------------
+; Driver prefs (ENVARC:scsidayna.prefs) - keep or (re)create
+; -------------------------------------------------------
+(set write_prefs 1)
+(if (exists "ENVARC:scsidayna.prefs")
+    (
+        (set write_prefs
+            (askbool
+                (prompt "ENVARC:scsidayna.prefs already exists.\n\n"
+                        "Keep your existing driver settings (SCSI device, "
+                        "WiFi SSID/KEY, mode ...), or replace them?")
+                (help "Keep: the file is left alone and the questions about "
+                        "driver settings are skipped.\n\n"
+                        "Replace: you answer the driver questions again and "
+                        "the old file is saved as ENVARC:scsidayna.prefs.bak "
+                        "(unless a .bak already exists).")
+                (choices "Keep existing" "Replace")
+                (default 1)
+            )
+        )
+        ; askbool returns 1 for the FIRST choice (Keep) - invert it
+        (if write_prefs (set write_prefs 0) (set write_prefs 1))
+    )
+)
+
+(if write_prefs
+(
 ; -------------------------------------------------------
 ; SCSI device driver name
 ; -------------------------------------------------------
@@ -61,8 +123,6 @@
         (default "scsi.device")
     )
 )
-
-(complete 20)
 
 ; -------------------------------------------------------
 ; SCSI device ID
@@ -118,12 +178,8 @@
     )
 )
 
-(set cfg_mode
-    (select cfg_mode_idx "0" "1" "2")
-)
-
 ; -------------------------------------------------------
-; Auto-connect
+; Auto-connect (askbool: 1 = first choice = Yes)
 ; -------------------------------------------------------
 (set cfg_autoconnect
     (askbool
@@ -138,10 +194,10 @@
     )
 )
 
-(complete 40)
+(complete 25)
 
 ; -------------------------------------------------------
-; SSID
+; SSID / KEY - no defaults: always typed in by the user
 ; -------------------------------------------------------
 (set cfg_ssid
     (askstring
@@ -157,20 +213,16 @@
     )
 )
 
-; -------------------------------------------------------
-; KEY (password)
-; -------------------------------------------------------
 (set cfg_key
     (askstring
         (prompt "Enter your WiFi password (KEY).\n\n"
                 "Leave blank for open (unsecured) networks.")
-        (help "The password for your WiFi network.\n\n"
+        (help "The password for your WiFi network. It is stored as plain "
+                "text in ENVARC:scsidayna.prefs.\n\n"
                 "Leave this blank if your network has no password.")
         (default "")
     )
 )
-
-(complete 50)
 
 ; -------------------------------------------------------
 ; Max data size
@@ -185,7 +237,7 @@
                 "packets to and from the SCSI device.\n\n"
                 "8192 is safe for all configurations. Larger values may "
                 "improve throughput with AmigaNet batch mode firmware "
-                "but require more chip RAM.")
+                "but require more RAM.")
         (default "8192")
     )
 )
@@ -217,9 +269,9 @@
                 "Polls the SCSI bus as fast as possible for lowest "
                 "latency.\n\n"
                 "Recommended for 68030 or faster only.")
-        (help "In normal mode the driver yields to other tasks for "
-                "approximately 10ms between polls when the network is "
-                "idle. This keeps CPU usage low.\n\n"
+        (help "In normal mode the driver yields to other tasks between "
+                "polls when the network is idle. This keeps CPU usage "
+                "low.\n\n"
                 "Aggressive mode removes this delay entirely, giving the "
                 "lowest possible network latency at the cost of higher "
                 "CPU usage. On slow machines (68000/68010) this may make "
@@ -228,18 +280,50 @@
         (choices "Yes" "No")
     )
 )
+)
+)
 
-(complete 60)
+(complete 40)
 
 ; -------------------------------------------------------
-; Network Configuration Type
+; Roadshow interface file - keep or (re)create
 ; -------------------------------------------------------
+(set write_iface 1)
+(if (exists "DEVS:NetInterfaces/scsidayna")
+    (
+        (set write_iface
+            (askbool
+                (prompt "DEVS:NetInterfaces/scsidayna already exists.\n\n"
+                        "Keep your existing network settings, or "
+                        "replace them?")
+                (help "Keep: the interface file is left alone and the "
+                        "network questions are skipped.\n\n"
+                        "Replace: you answer the network questions again "
+                        "and the old file is saved as "
+                        "DEVS:NetInterfaces/scsidayna.bak (unless a .bak "
+                        "already exists). Interface files in "
+                        "DEVS:NetInterfaces are used by Roadshow.")
+                (choices "Keep existing" "Replace")
+                (default 1)
+            )
+        )
+        (if write_iface (set write_iface 0) (set write_iface 1))
+    )
+)
+
+(set cfg_netconfig_type -1)
+(set cfg_address "")
+(set cfg_netmask "")
+(if write_iface
+(
 (set cfg_netconfig_type
     (askchoice
         (prompt "Select network configuration type.")
         (help "Choose how the network interface will be configured.\n\n"
-                "DHCP: Your router assigns an IP address automatically.\n\n"
-                "Static IP: You set a fixed IP address manually.\n\n"
+                "DHCP: Your router assigns the IP address, gateway and "
+                "DNS server automatically.\n\n"
+                "Static IP: You set a fixed IP address, gateway and DNS "
+                "server manually.\n\n"
                 "ZeroConf: Automatic link-local addressing (no router needed).\n\n"
                 "ZeroConf Fast: ZeroConf optimised for wireless links.")
         (choices "DHCP (Dynamic IP)"
@@ -250,70 +334,31 @@
     )
 )
 
-; -------------------------------------------------------
-; Static IP settings (only shown when Static IP selected)
-; -------------------------------------------------------
 (if (= cfg_netconfig_type 1)
-    (set cfg_address
-        (askstring
-            (prompt "Enter the static IP address.")
-            (help "Enter the fixed IPv4 address for this interface.\n\n"
-                    "Example: 192.168.1.50")
-            (default "192.168.1.50")
+    (
+        (set cfg_address "")
+        (while (= cfg_address "")
+            (set cfg_address
+                (askstring
+                    (prompt "Enter the static IP address for this Amiga.")
+                    (help "Enter the fixed IPv4 address for this interface. "
+                            "It must be on your router's subnet and outside "
+                            "its DHCP range.")
+                    (default "")
+                )
+            )
+        )
+        (set cfg_netmask
+            (askstring
+                (prompt "Enter the subnet mask.")
+                (help "Enter the subnet mask for this interface.\n\n"
+                        "255.255.255.0 is correct for most home networks.")
+                (default "255.255.255.0")
+            )
         )
     )
 )
 
-(if (= cfg_netconfig_type 1)
-    (set cfg_netmask
-        (askstring
-            (prompt "Enter the subnet mask.")
-            (help "Enter the subnet mask for this interface.\n\n"
-                    "255.255.255.0 is correct for most home networks.")
-            (default "255.255.255.0")
-        )
-    )
-)
-
-(complete 70)
-
-; -------------------------------------------------------
-; Default Gateway
-; -------------------------------------------------------
-(set cfg_gateway
-    (askstring
-        (prompt "Enter the default gateway IP address.\n\n"
-                "This is usually your router's IP address.\n"
-                "Example: 192.168.1.1")
-        (help "The default gateway is the router or device that forwards "
-                "traffic to other networks and the internet.\n\n"
-                "Leave as-is if unsure — 192.168.1.1 is the most common "
-                "home router address.")
-        (default "192.168.1.1")
-    )
-)
-
-; -------------------------------------------------------
-; DNS Nameserver
-; -------------------------------------------------------
-(set cfg_nameserver
-    (askstring
-        (prompt "Enter the DNS nameserver IP address.\n\n"
-                "  8.8.8.8      Google DNS (default)\n"
-                "  1.1.1.1      Cloudflare DNS\n"
-                "  192.168.1.1  Your router (if it provides DNS)")
-        (help "The DNS server translates hostnames like \"aminet.net\" "
-                "into IP addresses.\n\n"
-                "8.8.8.8 (Google) is a safe default for most setups. "
-                "You can also use your router's IP if it acts as a "
-                "local DNS resolver.")
-        (default "8.8.8.8")
-    )
-)
-
-; -------------------------------------------------------
-; Debug messages for network configuration
-; -------------------------------------------------------
 (set cfg_debug_net
     (askbool
         (prompt "Enable debug messages for network configuration?")
@@ -325,9 +370,6 @@
     )
 )
 
-; -------------------------------------------------------
-; Buffer Requests
-; -------------------------------------------------------
 (set cfg_iprequests
     (askstring
         (prompt "Number of incoming IP buffer requests (default 32).\n\n"
@@ -348,11 +390,6 @@
     )
 )
 
-(complete 75)
-
-; -------------------------------------------------------
-; Packet Filter
-; -------------------------------------------------------
 (set cfg_filter
     (askchoice
         (prompt "Select packet filter for network traffic capture.")
@@ -369,124 +406,233 @@
     )
 )
 
-; -------------------------------------------------------
-; Ariadne Init Delay
-; -------------------------------------------------------
 (set cfg_requiresinitdelay
     (askbool
-        (prompt "Enable the Ariadne init delay workaround?\n\n"
-                "Required for Ariadne hardware. Leave enabled if unsure.")
-        (help "Some network hardware requires a short delay during "
-                "initialisation. This workaround enables that delay.\n\n"
-                "Leave this enabled unless you know your hardware does "
-                "not require it.")
+        (prompt "Enable the interface init delay (requiresinitdelay)?\n\n"
+                "Leave enabled if unsure.")
+        (help "Roadshow can wait briefly after opening the driver before "
+                "configuring the interface. This is the Roadshow default "
+                "and is harmless; disable it only if you know your setup "
+                "does not need it.")
         (default 1)
         (choices "Yes" "No")
     )
 )
+)
+)
 
-(complete 80)
-
-; -------------------------------------------------------
-; Write prefs file to RAM:
-; -------------------------------------------------------
-(run "echo DEVICE=" ^ cfg_device ^ " >RAM:scsidayna.prefs")
-(run "echo DEVICEID=" ^ cfg_deviceid ^ " >>RAM:scsidayna.prefs")
-(run "echo PRIORITY=" ^ cfg_priority ^ " >>RAM:scsidayna.prefs")
-(run "echo MODE=" ^ cfg_mode ^ " >>RAM:scsidayna.prefs")
-(run "echo AUTOCONNECT=" ^ cfg_autoconnect ^ " >>RAM:scsidayna.prefs")
-(run "echo SSID=" ^ cfg_ssid ^ " >>RAM:scsidayna.prefs")
-(run "echo KEY=" ^ cfg_key ^ " >>RAM:scsidayna.prefs")
-(run "echo DATASIZE=" ^ cfg_datasize ^ " >>RAM:scsidayna.prefs")
-(run "echo DEBUG=" ^ cfg_debug ^ " >>RAM:scsidayna.prefs")
-(run "echo AGGRESSIVE=" ^ cfg_aggressive ^ " >>RAM:scsidayna.prefs")
-
-(complete 85)
+(complete 55)
 
 ; -------------------------------------------------------
-; Create DEVS:Networks and copy device file
+; Gateway + DNS - static IP only (DHCP supplies both)
+; -------------------------------------------------------
+(set write_routes 0)
+(set write_dns 0)
+(if (= cfg_netconfig_type 1)
+    (
+        (set write_routes 1)
+        (if (exists "DEVS:Internet/Routes")
+            (
+                (set write_routes
+                    (askbool
+                        (prompt "DEVS:Internet/Routes already exists.\n\n"
+                                "Keep it, or replace it with a new "
+                                "default gateway?")
+                        (help "This file is shared by every interface. "
+                                "Replace saves the old file as "
+                                "DEVS:Internet/Routes.bak (unless a .bak "
+                                "already exists).")
+                        (choices "Keep existing" "Replace")
+                        (default 1)
+                    )
+                )
+                (if write_routes (set write_routes 0) (set write_routes 1))
+            )
+        )
+        (set cfg_gateway "")
+        (if write_routes
+            (while (= cfg_gateway "")
+                (set cfg_gateway
+                    (askstring
+                        (prompt "Enter the default gateway IP address.\n\n"
+                                "This is usually your router's IP address.")
+                        (help "The default gateway is the router that "
+                                "forwards traffic to other networks and "
+                                "the internet.")
+                        (default "")
+                    )
+                )
+            )
+        )
+
+        (set write_dns 1)
+        (if (exists "DEVS:Internet/name_resolution")
+            (
+                (set write_dns
+                    (askbool
+                        (prompt "DEVS:Internet/name_resolution already "
+                                "exists.\n\n"
+                                "Keep it, or replace it with a new DNS "
+                                "server?")
+                        (help "This file is shared by every interface. "
+                                "Replace saves the old file as "
+                                "DEVS:Internet/name_resolution.bak (unless "
+                                "a .bak already exists).")
+                        (choices "Keep existing" "Replace")
+                        (default 1)
+                    )
+                )
+                (if write_dns (set write_dns 0) (set write_dns 1))
+            )
+        )
+        (if write_dns
+            (set cfg_nameserver
+                (askstring
+                    (prompt "Enter the DNS nameserver IP address.\n\n"
+                            "  your router's IP (if it provides DNS)\n"
+                            "  1.1.1.1  Cloudflare DNS\n"
+                            "  8.8.8.8  Google DNS")
+                    (help "The DNS server translates hostnames like "
+                            "\"aminet.net\" into IP addresses.")
+                    (default "1.1.1.1")
+                )
+            )
+        )
+    )
+)
+
+(complete 65)
+
+; -------------------------------------------------------
+; Install the driver
 ; -------------------------------------------------------
 (if (not (exists "DEVS:Networks"))
     (makedir "DEVS:Networks")
 )
 
-(message "Copying " ^ device_file ^ " to DEVS:Networks/scsidayna.device ...")
-(run "Copy " ^ device_file ^ " DEVS:Networks/scsidayna.device")
+(copyfiles
+    (prompt "Copying " device_file " to DEVS:Networks/scsidayna.device")
+    (help @copyfiles-help)
+    (source device_file)
+    (dest "DEVS:Networks")
+    (newname "scsidayna.device")
+    (nogauge)
+)
+(set done_list (cat done_list "  installed DEVS:Networks/scsidayna.device\n"))
+
+(complete 75)
 
 ; -------------------------------------------------------
-; Create DEVS:NetInterfaces and write interface config
+; Driver prefs -> ENVARC: (+ ENV: so it works without a reboot)
 ; -------------------------------------------------------
-(if (not (exists "DEVS:NetInterfaces"))
-    (makedir "DEVS:NetInterfaces")
+(if write_prefs
+    (
+        (if (and (exists "ENVARC:scsidayna.prefs")
+                 (not (exists "ENVARC:scsidayna.prefs.bak")))
+            (run "Copy >NIL: ENVARC:scsidayna.prefs ENVARC:scsidayna.prefs.bak CLONE")
+        )
+        (textfile
+            (dest "ENVARC:scsidayna.prefs")
+            (append
+                (cat "DEVICE=" cfg_device "\n"
+                     "DEVICEID=" cfg_deviceid "\n"
+                     "PRIORITY=" cfg_priority "\n"
+                     "MODE=" (select cfg_mode_idx "0" "1" "2") "\n"
+                     "AUTOCONNECT=" cfg_autoconnect "\n"
+                     "SSID=" cfg_ssid "\n"
+                     "KEY=" cfg_key "\n"
+                     "DATASIZE=" cfg_datasize "\n"
+                     "DEBUG=" cfg_debug "\n"
+                     "AGGRESSIVE=" cfg_aggressive "\n")
+            )
+        )
+        (set done_list (cat done_list "  wrote ENVARC:scsidayna.prefs\n"))
+    )
+    (set done_list (cat done_list "  kept existing ENVARC:scsidayna.prefs\n"))
 )
+(run "Copy >NIL: ENVARC:scsidayna.prefs ENV:scsidayna.prefs")
 
-(run "echo device=scsidayna.device >DEVS:NetInterfaces/scsidayna")
-
-(if (= cfg_netconfig_type 0)
-    (run "echo configure=dhcp >>DEVS:NetInterfaces/scsidayna")
-)
-(if (= cfg_netconfig_type 1)
-    (run "echo configure=static >>DEVS:NetInterfaces/scsidayna")
-)
-(if (= cfg_netconfig_type 1)
-    (run "echo address=" ^ cfg_address ^ " >>DEVS:NetInterfaces/scsidayna")
-)
-(if (= cfg_netconfig_type 1)
-    (run "echo netmask=" ^ cfg_netmask ^ " >>DEVS:NetInterfaces/scsidayna")
-)
-(if (= cfg_netconfig_type 2)
-    (run "echo configure=auto >>DEVS:NetInterfaces/scsidayna")
-)
-(if (= cfg_netconfig_type 3)
-    (run "echo configure=fastauto >>DEVS:NetInterfaces/scsidayna")
-)
-
-(if (= cfg_debug_net 1)
-    (run "echo debug=yes >>DEVS:NetInterfaces/scsidayna")
-)
-
-(run "echo iprequests=" ^ cfg_iprequests ^ " >>DEVS:NetInterfaces/scsidayna")
-(run "echo writerequests=" ^ cfg_writerequests ^ " >>DEVS:NetInterfaces/scsidayna")
-
-(if (= cfg_filter 1)
-    (run "echo filter=local >>DEVS:NetInterfaces/scsidayna")
-)
-(if (= cfg_filter 2)
-    (run "echo filter=ipandarp >>DEVS:NetInterfaces/scsidayna")
-)
-(if (= cfg_filter 3)
-    (run "echo filter=everything >>DEVS:NetInterfaces/scsidayna")
-)
-
-(if (= cfg_requiresinitdelay 1)
-    (run "echo requiresinitdelay=yes >>DEVS:NetInterfaces/scsidayna")
-)
-(if (= cfg_requiresinitdelay 0)
-    (run "echo requiresinitdelay=no >>DEVS:NetInterfaces/scsidayna")
-)
-
-(complete 90)
+(complete 85)
 
 ; -------------------------------------------------------
-; Create DEVS:Internet and write routing / DNS config
+; Roadshow interface file DEVS:NetInterfaces/scsidayna
+; (static = address + netmask with no configure= line, as Roadshow expects)
 ; -------------------------------------------------------
-(if (not (exists "DEVS:Internet"))
-    (makedir "DEVS:Internet")
+(if write_iface
+    (
+        (if (not (exists "DEVS:NetInterfaces"))
+            (makedir "DEVS:NetInterfaces")
+        )
+        (if (and (exists "DEVS:NetInterfaces/scsidayna")
+                 (not (exists "DEVS:NetInterfaces/scsidayna.bak")))
+            (run "Copy >NIL: DEVS:NetInterfaces/scsidayna DEVS:NetInterfaces/scsidayna.bak CLONE")
+        )
+        (textfile
+            (dest "DEVS:NetInterfaces/scsidayna")
+            (append
+                (cat "device=scsidayna.device\n"
+                     (select cfg_netconfig_type
+                         "configure=dhcp\n"
+                         (cat "address=" cfg_address "\n"
+                              "netmask=" cfg_netmask "\n")
+                         "configure=auto\n"
+                         "configure=fastauto\n")
+                     (if cfg_debug_net "debug=yes\n" "")
+                     "iprequests=" cfg_iprequests "\n"
+                     "writerequests=" cfg_writerequests "\n"
+                     (select cfg_filter
+                         ""
+                         "filter=local\n"
+                         "filter=ipandarp\n"
+                         "filter=everything\n")
+                     (if cfg_requiresinitdelay
+                         "requiresinitdelay=yes\n"
+                         "requiresinitdelay=no\n"))
+            )
+        )
+        (set done_list (cat done_list "  wrote DEVS:NetInterfaces/scsidayna\n"))
+    )
+    (set done_list (cat done_list "  kept existing DEVS:NetInterfaces/scsidayna\n"))
 )
 
-(run "echo default " ^ cfg_gateway ^ " >DEVS:Internet/Routes")
-(run "echo nameserver " ^ cfg_nameserver ^ " >DEVS:Internet/name_resolution")
+(complete 92)
 
 ; -------------------------------------------------------
-; Install prefs to ENVARC: and ENV:
+; Static IP only: default route + DNS
 ; -------------------------------------------------------
-(message "Saving configuration to ENVARC:scsidayna.prefs ...")
-(run "Copy RAM:scsidayna.prefs ENVARC:scsidayna.prefs")
+(if (or write_routes write_dns)
+    (if (not (exists "DEVS:Internet"))
+        (makedir "DEVS:Internet")
+    )
+)
 
-(message "Activating configuration in ENV:scsidayna.prefs ...")
-(run "Copy RAM:scsidayna.prefs ENV:scsidayna.prefs")
+(if write_routes
+    (
+        (if (and (exists "DEVS:Internet/Routes")
+                 (not (exists "DEVS:Internet/Routes.bak")))
+            (run "Copy >NIL: DEVS:Internet/Routes DEVS:Internet/Routes.bak CLONE")
+        )
+        (textfile
+            (dest "DEVS:Internet/Routes")
+            (append (cat "default " cfg_gateway "\n"))
+        )
+        (set done_list (cat done_list "  wrote DEVS:Internet/Routes\n"))
+    )
+)
 
-(run "delete RAM:scsidayna.prefs QUIET")
+(if write_dns
+    (
+        (if (and (exists "DEVS:Internet/name_resolution")
+                 (not (exists "DEVS:Internet/name_resolution.bak")))
+            (run "Copy >NIL: DEVS:Internet/name_resolution DEVS:Internet/name_resolution.bak CLONE")
+        )
+        (textfile
+            (dest "DEVS:Internet/name_resolution")
+            (append (cat "nameserver " cfg_nameserver "\n"))
+        )
+        (set done_list (cat done_list "  wrote DEVS:Internet/name_resolution\n"))
+    )
+)
 
 (complete 100)
 
@@ -494,20 +640,18 @@
 ; Done
 ; -------------------------------------------------------
 (message "Installation complete!\n\n"
-    "Installed files:\n"
-    "  DEVS:Networks/scsidayna.device\n"
-    "  ENVARC:scsidayna.prefs\n"
-    "  ENV:scsidayna.prefs\n"
-    "  DEVS:NetInterfaces/scsidayna\n"
-    "  DEVS:Internet/Routes\n"
-    "  DEVS:Internet/name_resolution"
+    done_list
+    "\nReplaced files were saved as .bak first."
+    (all)
 )
 
 (message "Next steps:\n\n"
-    "  1. Open your TCP/IP stack\n"
-    "     (AmiTCP, MiamiDX, Roadshow, etc.)\n\n"
-    "  2. Configure it to use\n"
-    "     \"scsidayna.device\" as the network device\n\n"
-    "  3. A reboot may be required if the\n"
-    "     stack was already running"
+    "  Roadshow: reboot (or restart the stack)\n"
+    "  and scsidayna.device comes up from\n"
+    "  DEVS:NetInterfaces/scsidayna.\n\n"
+    "  Other stacks (AmiTCP, Miami ...): point\n"
+    "  them at DEVS:Networks/scsidayna.device.\n\n"
+    "  Troubleshooting: set DEBUG=1 in\n"
+    "  ENVARC:scsidayna.prefs and copy it to ENV:."
+    (all)
 )
