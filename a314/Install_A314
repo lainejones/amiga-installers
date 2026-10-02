@@ -1,6 +1,8 @@
 ; -------------------------------------------------------
 ; A314 - Installer Script
-; Requires Installer 43.3+ (standard with AmigaOS 2.0+)
+; Requires the Commodore Installer 43.3+ (ships with AmigaOS 3.1;
+; on 2.04/3.0 copy it to C: first). The A314 drivers themselves state
+; no minimum Kickstart, so the script does not check one.
 ;
 ; This is the Installer script only. Get the A314 software itself from upstream:
 ;   https://github.com/niklasekstrom/a314  (c) Niklas Ekstrom
@@ -11,6 +13,9 @@
 ; -------------------------------------------------------
 
 (complete 0)
+
+; status lines collected for the final summary
+(set done_list "  C:  A314 commands (protected +e)\n")
 
 ; -------------------------------------------------------
 ; Sanity check - verify we are in the right folder
@@ -116,6 +121,13 @@
 (message "Copying A314 commands to C: ...")
 (run "Copy C/#? C: QUIET")
 
+; a zip extracted on another OS can lose the e bit - set it on every command
+(foreach "C" "#?"
+    (if (< @each-type 0)
+        (protect (tackon "C:" @each-name) "+e")
+    )
+)
+
 (complete 28)
 
 ; -------------------------------------------------------
@@ -142,6 +154,7 @@
     (
         (message "Copying a314fs to L: ...")
         (run "Copy L/a314fs L: QUIET")
+        (set done_list (cat done_list "  L:a314fs\n"))
     )
 )
 
@@ -174,6 +187,7 @@
     (
         (message "Copying a314disk.device to DEVS: ...")
         (run "Copy DEVS/a314disk.device DEVS: QUIET")
+        (set done_list (cat done_list "  DEVS:a314disk.device\n"))
     )
 )
 
@@ -183,8 +197,9 @@
 ; Copy hardware device to DEVS: renamed as a314.device
 ; -------------------------------------------------------
 
-(message "Copying " ^ hw_device ^ " to DEVS:a314.device ...")
-(run "Copy DEVS/" ^ hw_device ^ " DEVS:a314.device QUIET")
+(message "Copying " hw_device " to DEVS:a314.device ...")
+(run (cat "Copy DEVS/" hw_device " DEVS:a314.device QUIET"))
+(set done_list (cat done_list "  DEVS:a314.device  (from " hw_device ")\n"))
 
 (complete 55)
 
@@ -194,13 +209,21 @@
 
 (if (= hw_choice 0)
     (
-        (run "echo ClockportAddress = " ^ cp_address ^ " >DEVS:a314.config")
-        (run "echo Interrupt = " ^ cp_interrupt_val ^ " >>DEVS:a314.config")
+        (if (and (exists "DEVS:a314.config")
+                 (not (exists "DEVS:a314.config.bak")))
+            (run "Copy >NIL: DEVS:a314.config DEVS:a314.config.bak CLONE")
+        )
+        (textfile
+            (dest "DEVS:a314.config")
+            (append (cat "ClockportAddress = " cp_address "\n"
+                         "Interrupt = " cp_interrupt_val "\n"))
+        )
+        (set done_list (cat done_list "  DEVS:a314.config\n"))
         (message
             "Clockport configuration written to DEVS:a314.config\n\n"
             "  ClockportAddress = " cp_address "\n"
             "  Interrupt        = " cp_interrupt_val "\n\n"
-            "Edit DEVS:a314.config if you need to change these later.")
+            "Edit DEVS:a314.config if you need to change these later." (all))
     )
 )
 
@@ -216,6 +239,7 @@
 
 (message "Copying a314eth.device to DEVS:Networks/ ...")
 (run "Copy DEVS/a314eth.device DEVS:Networks/ QUIET")
+(set done_list (cat done_list "  DEVS:Networks/a314eth.device\n"))
 
 (complete 70)
 
@@ -231,9 +255,11 @@
                 "that tell AmigaOS how to mount the virtual disk "
                 "volumes provided by the A314 board.\n\n"
                 "Choosing Yes will append these entries to your "
-                "existing DEVS:MountList. If you prefer to do this "
-                "manually, choose No and refer to the MountList "
-                "file in the archive.")
+                "existing DEVS:MountList (the old file is saved "
+                "once as DEVS:MountList.bak). If A314 entries are "
+                "already there, nothing is added. If you prefer to "
+                "do this manually, choose No and refer to the "
+                "MountList file in the archive.")
         (default 1)
         (choices "Yes" "No")
     )
@@ -245,12 +271,33 @@
                 "A314 archive folder."
             )
         )
-        (run "echo \"\" >>DEVS:MountList")
-        (run "type DEVS/MountList >>DEVS:MountList")
-        (message
-            "A314 entries have been appended to DEVS:MountList.\n\n"
-            "Use the Mount command or reboot to make the\n"
-            "volumes available.")
+        ; already appended by an earlier run? (Search: 0 = found, 5 = not)
+        (set ml_has_a314 0)
+        (if (exists "DEVS:MountList")
+            (if (= (run "Search >NIL: DEVS:MountList a314 QUIET") 0)
+                (set ml_has_a314 1)
+            )
+        )
+        (if ml_has_a314
+            (
+                (message
+                    "DEVS:MountList already contains A314 entries -\n"
+                    "nothing was added." (all))
+                (set done_list (cat done_list "  DEVS:MountList  (A314 entries already there)\n"))
+            )
+            (
+                (if (and (exists "DEVS:MountList")
+                         (not (exists "DEVS:MountList.bak")))
+                    (run "Copy >NIL: DEVS:MountList DEVS:MountList.bak CLONE")
+                )
+                (run "Echo \"\" >>DEVS:MountList")
+                (run "Type DEVS/MountList >>DEVS:MountList")
+                (set done_list (cat done_list "  DEVS:MountList  (A314 entries appended)\n"))
+                (message
+                    "A314 entries have been appended to DEVS:MountList.\n\n"
+                    "Mount them with e.g.  Mount PI0: FROM DEVS:MountList" (all))
+            )
+        )
     )
 )
 
@@ -269,7 +316,7 @@
     "If you ran install-pi.sh on the Pi, this is\n"
     "already done and you can proceed.\n\n"
     "If you set up the Pi manually, click Proceed\n"
-    "to see what is required.")
+    "to see what is required." (all))
 
 (message
     "A314 Ethernet - Manual Pi setup required\n\n"
@@ -279,7 +326,7 @@
     "  - iptables NAT rules for tap0\n"
     "  - ethernet.py running via a314d\n\n"
     "See the A314 documentation for details\n"
-    "before continuing.")
+    "before continuing." (all))
 
 (set tcpip_choice
     (askchoice
@@ -305,11 +352,12 @@
     (
         (message
             "WARNING: Existing Roadshow config files will be\n"
-            "overwritten. Backups will be saved as .bak files:\n\n"
+            "overwritten. The originals are saved once as .bak\n"
+            "(an existing .bak is never overwritten):\n\n"
             "  DEVS:NetInterfaces/A314Eth.bak\n"
             "  DEVS:Internet/routes.bak\n"
             "  DEVS:Internet/name_resolution.bak\n\n"
-            "Click Proceed to continue or Abort to cancel.")
+            "Click Proceed to continue or Abort to cancel." (all))
 
         ; DNS nameserver
         (set nameserver
@@ -339,7 +387,8 @@
         )
 
         ; Backup and write NetInterfaces config
-        (if (exists "DEVS:NetInterfaces/A314Eth")
+        (if (and (exists "DEVS:NetInterfaces/A314Eth")
+                 (not (exists "DEVS:NetInterfaces/A314Eth.bak")))
             (run "copy >NIL: DEVS:NetInterfaces/A314Eth DEVS:NetInterfaces/A314Eth.bak CLONE")
         )
 
@@ -349,22 +398,26 @@
         (run "echo netmask=255.255.255.0 >>DEVS:NetInterfaces/A314Eth")
 
         ; Backup and write routes
-        (if (exists "DEVS:Internet/routes")
+        (if (and (exists "DEVS:Internet/routes")
+                 (not (exists "DEVS:Internet/routes.bak")))
             (run "copy >NIL: DEVS:Internet/routes DEVS:Internet/routes.bak CLONE")
         )
 
         (run "echo default 192.168.2.1 >DEVS:Internet/routes")
 
         ; Backup and write name_resolution
-        (if (exists "DEVS:Internet/name_resolution")
+        (if (and (exists "DEVS:Internet/name_resolution")
+                 (not (exists "DEVS:Internet/name_resolution.bak")))
             (run "copy >NIL: DEVS:Internet/name_resolution DEVS:Internet/name_resolution.bak CLONE")
         )
 
-        (run "echo nameserver " ^ nameserver ^ " >DEVS:Internet/name_resolution")
+        (run (cat "echo nameserver " nameserver " >DEVS:Internet/name_resolution"))
         (run "echo \"#nameserver 8.8.8.8\" >>DEVS:Internet/name_resolution")
         (run "echo \"#nameserver 1.1.1.1\" >>DEVS:Internet/name_resolution")
         (run "echo \"#prefer static\" >>DEVS:Internet/name_resolution")
         (run "echo prefer dynamic >>DEVS:Internet/name_resolution")
+        (set done_list (cat done_list "  Roadshow: DEVS:NetInterfaces/A314Eth,\n"
+                                      "    DEVS:Internet/routes + name_resolution\n"))
     )
 )
 
@@ -381,7 +434,7 @@
             "3. Name it: a314eth\n"
             "4. Set Type to: SANA-II driver\n"
             "5. Set Driver to: DEVS:Networks/a314eth.device\n"
-            "6. Click OK")
+            "6. Click OK" (all))
         (message
             "Miami - Network interface setup\n\n"
             "1. Go to Interfaces and click New\n"
@@ -390,7 +443,7 @@
             "4. Set IP to Static:  192.168.2.2\n"
             "5. Set Netmask to Static:  255.255.255.0\n"
             "6. Set Gateway to Static:  192.168.2.1\n"
-            "7. Click OK")
+            "7. Click OK" (all))
         (message
             "Miami - DNS nameserver setup\n\n"
             "1. Go to Database\n"
@@ -399,7 +452,7 @@
             "   e.g. 8.8.8.8 (Google) or 1.1.1.1 (Cloudflare)\n"
             "   or your router's IP for local DNS\n"
             "4. Press Enter to confirm\n\n"
-            "Remember to save your settings!")
+            "Remember to save your settings!" (all))
     )
 )
 
@@ -411,13 +464,11 @@
 
 (message
     "A314 installation complete!\n\n"
-    "Installed:\n"
-    "  C:               (A314 commands)\n"
-    "  L:a314fs\n"
-    "  DEVS:a314disk.device\n"
-    "  DEVS:a314.device  (from " hw_device ")\n"
-    "  DEVS:Networks/a314eth.device\n\n"
+    "Installed / changed:\n"
+    done_list
+    "\n"
     "Please reboot for all changes to take effect.\n\n"
     "If you set up Roadshow, start it after rebooting\n"
     "and you should be online."
+    (all)
 )
