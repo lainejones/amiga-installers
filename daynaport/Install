@@ -79,10 +79,11 @@
     )
 )
 
-(message "DaynaPORT driver 1.5 needs BlueSCSI firmware\n"
-         "v2026.03.01 or later, or ZuluSCSI firmware\n"
-         "v2026.03.22 or later.\n\n"
-         "Update the adapter's firmware first if it is older.")
+(message "Firmware: the readme of driver release 1.5 lists\n"
+         "BlueSCSI v2026.03.01 or later and\n"
+         "ZuluSCSI v2026.03.22 or later.\n\n"
+         "If the adapter's firmware is older, see the\n"
+         "driver's readme before you go on.")
 
 (complete 10)
 

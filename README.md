@@ -20,7 +20,7 @@ Written for driver release 1.5.
   older copy. Release 1.5 has one driver for every CPU; an archive that also has
   `scsidayna020.device` gets a CPU question (the CPU is detected and offered as
   the default).
-- Reminds you of the adapter firmware 1.5 needs (BlueSCSI v2026.03.01+,
+- Shows the adapter firmware the 1.5 readme lists (BlueSCSI v2026.03.01+,
   ZuluSCSI v2026.03.22+).
 - Writes `ENVARC:scsidayna.prefs` from your answers (SCSI device, ID, mode,
   WiFi SSID/key, …) and copies it to `ENV:`. The mode is preselected from the
