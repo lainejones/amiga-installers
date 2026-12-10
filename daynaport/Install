@@ -5,10 +5,13 @@
 ;
 ; This is the Installer script only. Get the DaynaPORT driver itself from
 ; upstream: https://github.com/RobSmithDev/daynaport-amiga  (c) Rob Smith.
-; Run from inside the extracted driver folder:  Installer Install
+; Written for driver release 1.5 (one scsidayna.device for every CPU);
+; an archive that also has scsidayna020.device gets a CPU question.
+; Put this script and its icon in the extracted driver folder, then
+; double-click the icon, or run:  Installer Install
 ;
 ; What it does:
-;   - copies scsidayna.device (or scsidayna020.device) to
+;   - copies scsidayna.device (or scsidayna020.device, if present) to
 ;     DEVS:Networks/scsidayna.device (replacing an older copy)
 ;   - writes ENVARC:scsidayna.prefs (+ ENV: copy) from your answers
 ;   - writes the Roadshow interface file DEVS:NetInterfaces/scsidayna
@@ -28,55 +31,58 @@
 
 ; status lines collected for the final summary
 (set done_list "")
+(set bak_made 0)
 
 ; -------------------------------------------------------
-; CPU / device file selection
+; Device file selection
+; The 1.5 release ships one scsidayna.device for every CPU; builds with a
+; separate 68020 driver (scsidayna020.device) get the CPU question.
 ; -------------------------------------------------------
-(set cpu_name (database "cpu"))
-(set cpu_default 1)
-(if (patmatch "(68000|68010)" cpu_name)
-    (set cpu_default 0)
-)
+(set have_000 (exists "scsidayna.device"))
+(set have_020 (exists "scsidayna020.device"))
 
-(set cpu_choice
-    (askchoice
-        (prompt "Which processor does your Amiga have?\n"
-                "(Detected: " cpu_name ")")
-        (help "Select the option that matches your machine.\n\n"
-                "68000/68010: A500, A600, A2000, and any stock machine.\n\n"
-                "68020 or faster: A1200, A4000, or any machine with an "
-                "accelerator card. The 68020-optimised driver uses hardware "
-                "multiply/divide and improved addressing modes for better "
-                "throughput.")
-        (choices "68000 / 68010  (A500, A600, A2000, stock machines)"
-                 "68020 or faster  (A1200, A4000, accelerated machines)")
-        (default cpu_default)
-    )
-)
-
-(set device_file
-    (select cpu_choice "scsidayna.device" "scsidayna020.device")
-)
-
-; archives without a 68020 build: fall back to the 68000 driver
-(if (and (= cpu_choice 1) (not (exists "scsidayna020.device")))
-    (if (exists "scsidayna.device")
-        (
-            (message "scsidayna020.device is not in this archive - "
-                     "installing the 68000 driver (scsidayna.device), "
-                     "which runs on every CPU." (all))
-            (set device_file "scsidayna.device")
-        )
-    )
-)
-
-(if (not (exists device_file))
+(if (and (not have_000) (not have_020))
     (abort
-        "Could not find \"" device_file "\" in the current directory.\n\n"
+        "Could not find scsidayna.device in the current directory.\n\n"
         "Please run the Installer from the folder containing the "
         ".device files."
     )
 )
+
+(set device_file (if have_000 "scsidayna.device" "scsidayna020.device"))
+
+(if (and have_000 have_020)
+    (
+        (set cpu_name (database "cpu"))
+        (set cpu_default 1)
+        (if (patmatch "(68000|68010)" cpu_name)
+            (set cpu_default 0)
+        )
+        (set cpu_choice
+            (askchoice
+                (prompt "Which processor does your Amiga have?\n"
+                        "(Detected: " cpu_name ")")
+                (help "Select the option that matches your machine.\n\n"
+                        "68000/68010: A500, A600, A2000, and any stock machine.\n\n"
+                        "68020 or faster: A1200, A4000, or any machine with an "
+                        "accelerator card. The 68020-optimised driver uses hardware "
+                        "multiply/divide and improved addressing modes for better "
+                        "throughput.")
+                (choices "68000 / 68010  (A500, A600, A2000, stock machines)"
+                         "68020 or faster  (A1200, A4000, accelerated machines)")
+                (default cpu_default)
+            )
+        )
+        (set device_file
+            (select cpu_choice "scsidayna.device" "scsidayna020.device")
+        )
+    )
+)
+
+(message "DaynaPORT driver 1.5 needs BlueSCSI firmware\n"
+         "v2026.03.01 or later, or ZuluSCSI firmware\n"
+         "v2026.03.22 or later.\n\n"
+         "Update the adapter's firmware first if it is older.")
 
 (complete 10)
 
@@ -148,7 +154,8 @@
                 "  0 = normal (default)\n"
                 "  1 = slightly higher, more stable throughput\n"
                 "      but may slow other tasks")
-        (help "Sets the AmigaOS priority for the driver background task.\n\n"
+        (help "Sets the AmigaOS priority (-128 to 127) of the driver's "
+                "background task.\n\n"
                 "Leaving this at 0 is recommended for most users. "
                 "Setting it to 1 can improve network throughput stability "
                 "on busy systems at the cost of slightly reduced "
@@ -160,6 +167,10 @@
 ; -------------------------------------------------------
 ; SCSI mode
 ; -------------------------------------------------------
+(set mode_default 0)
+(if (patmatch "#?gvpscsi#?" cfg_device) (set mode_default 2))
+(if (patmatch "scsi.device" cfg_device) (set mode_default 1))
+
 (set cfg_mode_idx
     (askchoice
         (prompt "Select the SCSI driver compatibility mode.")
@@ -172,9 +183,9 @@
                 "Mode 2: Single transfer - required for gvpscsi.device. "
                 "Use this if your DEVICE is gvpscsi.device.")
         (choices "0  Normal mode         (original DaynaPORT)"
-                 "1  24-byte pad mode    (scsi.device - A590 / A2091)"
+                 "1  24-byte pad mode    (scsi.device: A590/A2091)"
                  "2  Single transfer     (gvpscsi.device)")
-        (default 1)
+        (default mode_default)
     )
 )
 
@@ -529,7 +540,7 @@
     (
         (if (and (exists "ENVARC:scsidayna.prefs")
                  (not (exists "ENVARC:scsidayna.prefs.bak")))
-            (run "Copy >NIL: ENVARC:scsidayna.prefs ENVARC:scsidayna.prefs.bak CLONE")
+            ((run "Copy >NIL: ENVARC:scsidayna.prefs ENVARC:scsidayna.prefs.bak CLONE") (set bak_made 1))
         )
         (textfile
             (dest "ENVARC:scsidayna.prefs")
@@ -565,7 +576,7 @@
         )
         (if (and (exists "DEVS:NetInterfaces/scsidayna")
                  (not (exists "DEVS:NetInterfaces/scsidayna.bak")))
-            (run "Copy >NIL: DEVS:NetInterfaces/scsidayna DEVS:NetInterfaces/scsidayna.bak CLONE")
+            ((run "Copy >NIL: DEVS:NetInterfaces/scsidayna DEVS:NetInterfaces/scsidayna.bak CLONE") (set bak_made 1))
         )
         (textfile
             (dest "DEVS:NetInterfaces/scsidayna")
@@ -610,7 +621,7 @@
     (
         (if (and (exists "DEVS:Internet/Routes")
                  (not (exists "DEVS:Internet/Routes.bak")))
-            (run "Copy >NIL: DEVS:Internet/Routes DEVS:Internet/Routes.bak CLONE")
+            ((run "Copy >NIL: DEVS:Internet/Routes DEVS:Internet/Routes.bak CLONE") (set bak_made 1))
         )
         (textfile
             (dest "DEVS:Internet/Routes")
@@ -624,7 +635,7 @@
     (
         (if (and (exists "DEVS:Internet/name_resolution")
                  (not (exists "DEVS:Internet/name_resolution.bak")))
-            (run "Copy >NIL: DEVS:Internet/name_resolution DEVS:Internet/name_resolution.bak CLONE")
+            ((run "Copy >NIL: DEVS:Internet/name_resolution DEVS:Internet/name_resolution.bak CLONE") (set bak_made 1))
         )
         (textfile
             (dest "DEVS:Internet/name_resolution")
@@ -641,7 +652,7 @@
 ; -------------------------------------------------------
 (message "Installation complete!\n\n"
     done_list
-    "\nReplaced files were saved as .bak first."
+    (if bak_made "\nReplaced files were saved as .bak first." "")
     (all)
 )
 
@@ -655,3 +666,5 @@
     "  ENVARC:scsidayna.prefs and copy it to ENV:."
     (all)
 )
+
+(exit (quiet))
